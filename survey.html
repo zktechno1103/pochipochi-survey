@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ぽちぽち勤怠 かんたん相談</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f4f7f5;color:#1d2a24}
+  .wrap{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .dot{width:34px;height:34px;border-radius:50%;background:#06c755;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}
+  h1{font-size:19px;margin:0}
+  .sub{color:#5a6b62;font-size:13px;margin:4px 0 16px;line-height:1.6}
+  .prog{height:8px;background:#dde7e0;border-radius:99px;overflow:hidden;margin-bottom:8px}
+  .bar{height:100%;background:#06c755;border-radius:99px;transition:width .25s}
+  .step{color:#5a6b62;font-size:12px;margin-bottom:14px}
+  .card{background:#fff;border-radius:18px;padding:20px 16px;box-shadow:0 2px 10px rgba(20,50,35,.06)}
+  .q{font-size:17px;font-weight:700;line-height:1.5;margin-bottom:16px}
+  .opts{display:flex;flex-direction:column;gap:10px}
+  button{font-family:inherit;cursor:pointer}
+  .opt{padding:15px 14px;border-radius:14px;border:2px solid #dde7e0;background:#fbfdfc;font-size:15px;text-align:left;color:#1d2a24}
+  .opt:active,.opt.sel{border-color:#06c755;background:#e9f9f0;font-weight:700}
+  .row{display:flex;gap:10px;margin-top:18px}
+  .btn{flex:1;padding:14px;border-radius:14px;border:2px solid #dde7e0;background:#fff;font-size:15px;color:#1d2a24}
+  .pri{background:#06c755;border-color:#06c755;color:#fff;font-weight:800}
+  .pri:disabled{opacity:.5}
+  textarea{width:100%;min-height:110px;border-radius:14px;border:2px solid #dde7e0;padding:12px;font-size:15px;font-family:inherit;resize:vertical}
+  .sum{font-size:14px;line-height:1.9;white-space:pre-wrap;background:#f4f7f5;border-radius:14px;padding:14px;margin-bottom:16px}
+  .note{color:#5a6b62;font-size:12px;line-height:1.7;margin-top:14px}
+  .err{color:#c0392b;font-size:13px;margin-top:10px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><div class="dot">ぽ</div><h1>ぽちぽち勤怠 かんたん相談</h1></div>
+  <p class="sub">いくつか質問に答えていただくと、ご希望の使い方ができるかどうかをLINEでお返事します。</p>
+  <div id="app"></div>
+</div>
+<script>
+var LIFF_ID = 'YOUR_LIFF_ID';
+
+// 質問内容は後から差し替え可能（2026-12-24 ユーザー指示で試作の6問で構築）
+var QUESTIONS = [
+  {q:'スタッフは何人くらいですか？', o:['〜10人','11〜30人','31〜100人','100人以上']},
+  {q:'勤務地はいくつありますか？', o:['1か所','2〜5か所','6か所以上','現場が日々変わる']},
+  {q:'位置情報（打刻場所の記録）は必要ですか？', o:['必要','不要','相談したい']},
+  {q:'写真の送付・保管（作業報告・領収証など）は？', o:['使いたい','不要','相談したい']},
+  {q:'有給休暇の申請・管理も行いますか？', o:['行う','不要','相談したい']},
+  {q:'公式LINEアカウントはお持ちですか？', o:['持っている','新規で作りたい','分からない']}
+];
+var APPLY_URL = 'https://line-kintai.rslz.jp/apply/';
+
+var state = {step:0, ans:{}, free:'', sent:false, sending:false, err:''};
+var app = document.getElementById('app');
+var inLiff = false;
+
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+
+function summaryText(){
+  var lines = ['【かんたん相談】ぽちぽち勤怠の使い方相談'];
+  QUESTIONS.forEach(function(x,i){ lines.push('・'+x.q+'\n　→ '+(state.ans[i]||'未回答')); });
+  if(state.free.trim()) lines.push('・他にやりたいこと\n　→ '+state.free.trim());
+  lines.push('できるかどうか、教えてください。');
+  return lines.join('\n');
+}
+
+function render(){
+  var total = QUESTIONS.length + 1;
+  if(state.sent){
+    app.innerHTML =
+      '<div class="card"><div class="q">ありがとうございました！</div>' +
+      '<div class="sum">'+esc(summaryText())+'</div>' +
+      '<div class="q">次はどうしますか？</div><div class="opts">' +
+      '<button class="opt" onclick="chooseNext(1)">① お申し込み</button>' +
+      '<button class="opt" onclick="chooseNext(2)">② 担当者とやりとりしたい</button>' +
+      '<button class="opt" onclick="chooseNext(3)">③ とりあえず終了</button></div>' +
+      '<div class="row"><button class="btn" onclick="restart()">最初から</button></div>' +
+      (state.err?'<div class="err">'+esc(state.err)+'</div>':'') +
+      '<p class="note">内容を確認して、できるかどうかをこのLINEでお返事します。</p></div>';
+    return;
+  }
+  if(state.step === QUESTIONS.length){
+    app.innerHTML =
+      '<div class="prog"><div class="bar" style="width:100%"></div></div>' +
+      '<div class="step">'+total+' / '+total+'</div>' +
+      '<div class="card"><div class="q">他に、こんなことがしたい！はありますか？</div>' +
+      '<textarea id="free" placeholder="自由に書いてください（空欄でもOK）">'+esc(state.free)+'</textarea>' +
+      '<div class="row"><button class="btn" onclick="back()">戻る</button>' +
+      '<button class="btn" onclick="restart()">最初から</button>' +
+      '<button class="btn pri" '+(state.sending?'disabled':'')+' onclick="finish()">'+(state.sending?'送信中…':'送信する')+'</button></div>' +
+      (state.err?'<div class="err">'+esc(state.err)+'</div>':'') + '</div>';
+    return;
+  }
+  var x = QUESTIONS[state.step];
+  app.innerHTML =
+    '<div class="prog"><div class="bar" style="width:'+((state.step+1)/total*100)+'%"></div></div>' +
+    '<div class="step">'+(state.step+1)+' / '+total+'</div>' +
+    '<div class="card"><div class="q">'+esc(x.q)+'</div><div class="opts">' +
+    x.o.map(function(o){return '<button class="opt'+(state.ans[state.step]===o?' sel':'')+'" onclick="choose(\''+o+'\')">'+esc(o)+'</button>';}).join('') +
+    '</div><div class="row">' +
+    (state.step>0?'<button class="btn" onclick="back()">戻る</button>':'') +
+    '<button class="btn" onclick="restart()">最初から</button></div></div>';
+}
+
+function choose(o){ state.ans[state.step]=o; state.step++; state.err=''; render(); }
+function back(){ state.step=Math.max(0,state.step-1); render(); }
+function restart(){ state={step:0,ans:{},free:'',sent:false,sending:false,err:''}; render(); }
+
+function sendText(text){
+  if(inLiff && liff.isInClient()){
+    return liff.sendMessages([{type:'text', text:text}]);
+  }
+  return Promise.reject(new Error('not-in-line'));
+}
+
+function finish(){
+  var ta=document.getElementById('free');
+  state.free = ta ? ta.value : '';
+  state.sending=true; state.err=''; render();
+  sendText(summaryText()).then(function(){
+    state.sending=false; state.sent=true; render();
+  }).catch(function(){
+    state.sending=false;
+    state.err='LINEアプリの中で開くと、そのまま送信できます。うまくいかない場合は、下の内容をコピーしてトークに貼ってください。';
+    state.sent=true; render();
+  });
+}
+
+function chooseNext(n){
+  var labels={1:'① お申し込み',2:'② 担当者とやりとりしたい',3:'③ とりあえず終了'};
+  sendText('【かんたん相談・希望】'+labels[n]).then(function(){
+    if(n===1){ location.href=APPLY_URL; return; }
+    if(inLiff && liff.isInClient()){ liff.closeWindow(); }
+  }).catch(function(){
+    if(n===1){ location.href=APPLY_URL; return; }
+    state.err='「'+labels[n]+'」とトークに送ってください。';
+    render();
+  });
+}
+
+render();
+if(LIFF_ID !== 'YOUR_LIFF_ID' && window.liff){
+  liff.init({liffId:LIFF_ID}).then(function(){ inLiff=true; }).catch(function(){ inLiff=false; });
+}
+</script>
+</body>
+</html>
