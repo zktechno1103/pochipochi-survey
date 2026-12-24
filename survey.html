@@ -53,7 +53,7 @@ var QUESTIONS = [
 ];
 var APPLY_URL = 'https://line-kintai.rslz.jp/apply/';
 
-var state = {step:0, ans:{}, free:'', sent:false, sending:false, err:''};
+var state = {step:0, ans:{}, free:'', sent:false, sending:false, err:'', choice:0};
 var app = document.getElementById('app');
 var inLiff = false;
 
@@ -63,23 +63,40 @@ function summaryText(){
   var lines = ['【かんたん相談】ぽちぽち勤怠の使い方相談'];
   QUESTIONS.forEach(function(x,i){ lines.push('・'+x.q+'\n　→ '+(state.ans[i]||'未回答')); });
   if(state.free.trim()) lines.push('・他にやりたいこと\n　→ '+state.free.trim());
-  lines.push('できるかどうか、教えてください。');
   return lines.join('\n');
 }
 
 function render(){
   var total = QUESTIONS.length + 1;
   if(state.sent){
+    var after = '';
+    if(state.choice===1){
+      after = '<div class="q">お申し込みありがとうございます</div>' +
+        '<p class="sub">下の「申し込みページを開く」を押して、そのまま進んでください。</p>' +
+        '<div class="opts"><button class="opt pri" style="text-align:center" onclick="openApply()">申し込みページを開く</button></div>';
+    } else if(state.choice===2){
+      after = '<div class="q">ありがとうございました</div>' +
+        '<p class="sub">選んでいただいた内容での概算見積もりを、このLINEでお返事します。少しお待ちください。</p>';
+    } else {
+      after = '<div class="q">ありがとうございました</div>' +
+        '<p class="sub">またいつでもご相談ください。</p>';
+    }
+    app.innerHTML = '<div class="card">' + after +
+      '<div class="row"><button class="btn" onclick="restart()">最初から</button>' +
+      (inLiff?'<button class="btn" onclick="closeWin()">閉じる</button>':'') + '</div></div>';
+    return;
+  }
+  if(state.step === QUESTIONS.length + 1){
     app.innerHTML =
       '<div class="card"><div class="q">ありがとうございました！</div>' +
       '<div class="sum">'+esc(summaryText())+'</div>' +
       '<div class="q">次はどうしますか？</div><div class="opts">' +
-      '<button class="opt" onclick="chooseNext(1)">① お申し込み</button>' +
-      '<button class="opt" onclick="chooseNext(2)">② 担当者とやりとりしたい</button>' +
-      '<button class="opt" onclick="chooseNext(3)">③ とりあえず終了</button></div>' +
-      '<div class="row"><button class="btn" onclick="restart()">最初から</button></div>' +
-      (state.err?'<div class="err">'+esc(state.err)+'</div>':'') +
-      '<p class="note">内容を確認して、できるかどうかをこのLINEでお返事します。</p></div>';
+      '<button class="opt" onclick="chooseNext(1)">① 申込したい</button>' +
+      '<button class="opt" onclick="chooseNext(2)">② 選んだ項目での概算見積もりが欲しい</button>' +
+      '<button class="opt" onclick="chooseNext(3)">③ 一旦終了</button></div>' +
+      '<div class="row"><button class="btn" onclick="back()">戻る</button>' +
+      '<button class="btn" onclick="restart()">最初から</button></div>' +
+      (state.err?'<div class="err">'+esc(state.err)+'</div>':'') + '</div>';
     return;
   }
   if(state.step === QUESTIONS.length){
@@ -90,7 +107,7 @@ function render(){
       '<textarea id="free" placeholder="自由に書いてください（空欄でもOK）">'+esc(state.free)+'</textarea>' +
       '<div class="row"><button class="btn" onclick="back()">戻る</button>' +
       '<button class="btn" onclick="restart()">最初から</button>' +
-      '<button class="btn pri" '+(state.sending?'disabled':'')+' onclick="finish()">'+(state.sending?'送信中…':'送信する')+'</button></div>' +
+      '<button class="btn pri" '+(state.sending?'disabled':'')+' onclick="finish()">'+'次へ'+'</button></div>' +
       (state.err?'<div class="err">'+esc(state.err)+'</div>':'') + '</div>';
     return;
   }
@@ -107,7 +124,7 @@ function render(){
 
 function choose(o){ state.ans[state.step]=o; state.step++; state.err=''; render(); }
 function back(){ state.step=Math.max(0,state.step-1); render(); }
-function restart(){ state={step:0,ans:{},free:'',sent:false,sending:false,err:''}; render(); }
+function restart(){ state={step:0,ans:{},free:'',sent:false,sending:false,err:'',choice:0}; render(); }
 
 function sendText(text){
   if(inLiff && liff.isInClient()){
@@ -119,27 +136,24 @@ function sendText(text){
 function finish(){
   var ta=document.getElementById('free');
   state.free = ta ? ta.value : '';
-  state.sending=true; state.err=''; render();
-  sendText(summaryText()).then(function(){
-    state.sending=false; state.sent=true; render();
-  }).catch(function(){
-    state.sending=false;
-    state.err='この画面はLINEアプリの中で開いてください（トークのリンクから開くと、そのまま送信できます）。';
-    state.sent=true; render();
-  });
+  state.err='';
+  state.step = QUESTIONS.length + 1;
+  render();
 }
 
 function chooseNext(n){
-  var labels={1:'① お申し込み',2:'② 担当者とやりとりしたい',3:'③ とりあえず終了'};
-  sendText('【かんたん相談・希望】'+labels[n]).then(function(){
-    if(n===1){ location.href=APPLY_URL; return; }
-    if(inLiff && liff.isInClient()){ liff.closeWindow(); }
+  var labels={1:'① 申込したい',2:'② 選んだ項目での概算見積もりが欲しい',3:'③ 一旦終了'};
+  var text = summaryText() + '\n【希望】' + labels[n];
+  sendText(text).then(function(){
+    state.choice=n; state.sent=true; state.err=''; render();
   }).catch(function(){
-    if(n===1){ location.href=APPLY_URL; return; }
-    state.err='「'+labels[n]+'」とトークに送ってください。';
+    state.err='この画面はLINEアプリの中で開いてください（トークのリンクから開くと、そのまま送信できます）。';
     render();
   });
 }
+
+function openApply(){ location.href = APPLY_URL; }
+function closeWin(){ if(inLiff && liff.isInClient()) liff.closeWindow(); }
 
 render();
 if(LIFF_ID !== 'YOUR_LIFF_ID' && window.liff){
